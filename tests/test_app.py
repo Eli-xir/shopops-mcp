@@ -83,6 +83,13 @@ def test_agent_changes_data(client):
     assert client.get("/api/summary").json()["open_disputes"] == 1
 
 
+def test_chat_returns_the_updated_store(client):
+    disputes = chat(client, "Refund dispute 502")["store"]["disputes"]
+    assert [d["status"] for d in disputes] == ["open", "refunded"]
+    page = client.get("/api/dashboard").json()
+    assert page["disputes"] == disputes and len(page["tools"]) == 9
+
+
 def test_questions_do_not_change_data(client):
     chat(client, "Should I refund dispute 502?")
     chat(client, "What needs restocking?")

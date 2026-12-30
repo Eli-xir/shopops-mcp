@@ -67,6 +67,28 @@ def health():
     return {"status": "ok", "agent_mode": "llm" if agent.llm_enabled() else "rules"}
 
 
+def snapshot() -> dict:
+    return {
+        "summary": store.summary(),
+        "orders": store.list_orders(),
+        "products": store.list_products(),
+        "disputes": store.list_disputes(),
+    }
+
+
+@app.get("/api/dashboard")
+async def dashboard():
+    """Everything the website shows, in one response.
+
+    Serverless instances don't share the SQLite file, so parallel requests could disagree.
+    """
+    return {
+        **snapshot(),
+        "agent_mode": "llm" if agent.llm_enabled() else "rules",
+        "tools": await agent.list_tools(),
+    }
+
+
 @app.get("/api/summary")
 def get_summary():
     return store.summary()
@@ -121,7 +143,8 @@ async def get_tools():
 @app.post("/api/chat")
 async def chat(body: ChatRequest):
     try:
-        return await agent.run(body.message)
+        result = await agent.run(body.message)
+        return {**result, "store": snapshot()}
     except* httpx2.HTTPError as group:
         log.error("Agent request failed: %r", group.exceptions)
     # Reached only after an error, because success returns above.
@@ -132,7 +155,7 @@ async def chat(body: ChatRequest):
 def reset():
     """Restore the sample data."""
     store.reset()
-    return {"status": "reset"}
+    return {"status": "reset", "store": snapshot()}
 
 
 # Mounted last so it only receives what the routes above don't match. It serves /mcp.

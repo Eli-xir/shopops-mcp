@@ -93,13 +93,20 @@ function table(id, heads, rows) {
   $(id).replaceChildren(t);
 }
 
-async function refresh() {
+function render(store) {
+  const { summary: s, orders: o, products: p, disputes: d } = store;
+  $("totals").textContent = `${s.orders} orders, ${pkr(s.revenue_pkr)} excluding cancelled`;
+  table("orders", [["No."], ["Customer"], ["Product"], ["Status"], ["Total", "num"]], o.map(x => [String(x.id), `${x.customer}, ${x.city}`, `${x.quantity} × ${x.product}`, x.status, pkr(x.total_pkr)]));
+  table("stock", [["SKU"], ["Product"], ["In stock", "num"], ["Reorder at", "num"]], p.map(x => [x.sku, x.name, x.low_stock ? el("span", x.stock + " low", "low") : String(x.stock), String(x.reorder_level)]));
+  table("disputes", [["No."], ["Customer"], ["Reason"], ["Status"]], d.map(x => [String(x.id), x.customer, x.reason, x.status === "refunded" ? `refunded ${pkr(x.refund_pkr)}` : x.status]));
+}
+
+async function load() {
   try {
-    const [s, o, p, d] = await Promise.all(["summary", "orders", "products", "disputes"].map(x => api("/api/" + x)));
-    $("totals").textContent = `${s.orders} orders, ${pkr(s.revenue_pkr)} excluding cancelled`;
-    table("orders", [["No."], ["Customer"], ["Product"], ["Status"], ["Total", "num"]], o.map(x => [String(x.id), `${x.customer}, ${x.city}`, `${x.quantity} × ${x.product}`, x.status, pkr(x.total_pkr)]));
-    table("stock", [["SKU"], ["Product"], ["In stock", "num"], ["Reorder at", "num"]], p.map(x => [x.sku, x.name, x.low_stock ? el("span", x.stock + " low", "low") : String(x.stock), String(x.reorder_level)]));
-    table("disputes", [["No."], ["Customer"], ["Reason"], ["Status"]], d.map(x => [String(x.id), x.customer, x.reason, x.status === "refunded" ? `refunded ${pkr(x.refund_pkr)}` : x.status]));
+    const d = await api("/api/dashboard");
+    render(d);
+    $("mode").textContent = d.agent_mode === "llm" ? "A language model chooses the tools." : "Tools are chosen by keyword rules, because no language model key is set.";
+    d.tools.forEach(t => { const li = el("li"); li.append(el("code", t.name), " " + t.description); $("tools").append(li); });
   } catch (e) { $("totals").textContent = "Could not load the store: " + e.message; }
 }
 
@@ -118,7 +125,7 @@ async function ask(text) {
       r.tool_calls.forEach(c => d.append(el("pre", `${c.tool}(${JSON.stringify(c.arguments)})\n\n${JSON.stringify(c.result, null, 2)}`)));
       wait.append(d);
     }
-    refresh();
+    render(r.store);
   } catch (e) { wait.firstChild.textContent = e.message; }
   $("send").disabled = false;
   $("log").scrollTop = $("log").scrollHeight;
@@ -126,12 +133,10 @@ async function ask(text) {
 
 $("form").addEventListener("submit", e => { e.preventDefault(); const t = $("input").value.trim(); if (t && !$("send").disabled) { $("input").value = ""; ask(t); } });
 ["Will weather delay order 1042?", "What needs restocking?", "Restock WC-05 with 20", "Show open disputes", "Refund dispute 502", "How much is order 1045 in USD?"].forEach(t => { const b = el("button", t); b.type = "button"; b.onclick = () => { if (!$("send").disabled) ask(t); }; $("examples").append(b); });
-$("reset").onclick = async () => { try { await api("/api/reset", {}); say("The sample data has been reset."); } catch (e) { say(e.message); } refresh(); };
+$("reset").onclick = async () => { try { render((await api("/api/reset", {})).store); say("The sample data has been reset."); } catch (e) { say(e.message); } };
 $("endpoint").textContent = location.origin + "/mcp";
 say("Pick an example below or type a question.");
-refresh();
-api("/api/health").then(h => { $("mode").textContent = h.agent_mode === "llm" ? "A language model chooses the tools." : "Tools are chosen by keyword rules, because no language model key is set."; }).catch(() => {});
-api("/api/tools").then(ts => ts.forEach(t => { const li = el("li"); li.append(el("code", t.name), " " + t.description); $("tools").append(li); })).catch(() => $("tools").append(el("li", "Could not reach the MCP server.")));
+load();
 </script>
 </body>
 </html>

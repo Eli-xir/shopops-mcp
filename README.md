@@ -2,6 +2,8 @@
 
 An AI agent that helps run a small online store. It answers questions about orders, stock and customer disputes by calling tools on an MCP server. The website shows every tool call behind each answer.
 
+**Live demo:** https://shopops-mcp.vercel.app ([API docs](https://shopops-mcp.vercel.app/docs), MCP endpoint: `https://shopops-mcp.vercel.app/mcp`)
+
 The store, its customers and its orders are sample data.
 
 ## How it works
@@ -56,7 +58,7 @@ Open http://127.0.0.1:8000. Run the tests with `python -m pytest`.
 
 | Method | Path |
 | --- | --- |
-| GET | `/api/summary`, `/api/orders`, `/api/orders/{id}`, `/api/products`, `/api/disputes` |
+| GET | `/api/dashboard`, `/api/summary`, `/api/orders`, `/api/orders/{id}`, `/api/products`, `/api/disputes` |
 | POST | `/api/products/{sku}/restock`, `/api/disputes/{id}/resolve` |
 | GET | `/api/convert`, `/api/weather/{city}`, `/api/tools` |
 | POST | `/api/chat`, `/api/reset` |
