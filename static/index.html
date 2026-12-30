@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopOps: store operations over MCP</title>
+<style>
+:root { --bg:#f4f6f8; --panel:#fff; --ink:#17212b; --soft:#5a6875; --line:#d8dfe5; --accent:#0b5fa5; --accent-ink:#fff; --warn:#a13d00; --warn-bg:#fdeee4; --code:#eef2f5; }
+@media (prefers-color-scheme: dark) { :root { --bg:#10161c; --panel:#18212a; --ink:#e6ecf1; --soft:#9aa8b5; --line:#2c3843; --accent:#6db3ec; --accent-ink:#0c151d; --warn:#ffb184; --warn-bg:#3a2417; --code:#202b35; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, "Segoe UI", sans-serif; }
+header, main, footer { max-width:1180px; margin:0 auto; padding:0 20px; }
+header { padding-top:28px; padding-bottom:18px; }
+h1 { margin:0; font-size:1.6rem; letter-spacing:-.01em; }
+header p { margin:4px 0 0; color:var(--soft); max-width:62ch; }
+main { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:20px; align-items:start; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:18px; }
+h2 { font-size:1.05rem; margin:0 0 10px; }
+.stack { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; }
+#log { min-height:260px; max-height:520px; overflow-y:auto; display:flex; flex-direction:column; gap:12px; }
+.msg { max-width:90%; padding:9px 13px; border-radius:8px; background:var(--code); overflow-wrap:anywhere; }
+.msg.me { align-self:flex-end; background:var(--accent); color:var(--accent-ink); }
+details { font-size:.86rem; margin-top:8px; }
+summary { cursor:pointer; color:var(--soft); }
+pre { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:9px; overflow:auto; max-height:220px; font:12px/1.45 ui-monospace, Consolas, monospace; margin:8px 0 0; }
+form { display:flex; gap:8px; margin-top:14px; }
+input { flex:1; min-width:0; font:inherit; padding:10px 12px; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+button { font:inherit; cursor:pointer; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:inherit; padding:8px 12px; }
+form button { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+button:disabled { opacity:.6; cursor:default; }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.examples { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.examples button { font-size:.88rem; padding:6px 10px; }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:.9rem; }
+th, td { text-align:left; padding:7px 10px 7px 0; border-top:1px solid var(--line); vertical-align:top; }
+th { border-top:0; color:var(--soft); font-weight:500; }
+.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.low { color:var(--warn); background:var(--warn-bg); padding:1px 6px; border-radius:4px; }
+.meta { color:var(--soft); font-size:.88rem; margin:0; }
+.tools { margin:0; padding:0; list-style:none; font-size:.9rem; display:grid; gap:8px; }
+code { font:.9em ui-monospace, Consolas, monospace; background:var(--code); padding:1px 5px; border-radius:4px; }
+footer { padding-top:20px; padding-bottom:32px; color:var(--soft); font-size:.9rem; display:flex; flex-wrap:wrap; gap:14px; align-items:center; }
+a { color:var(--accent); }
+@media (max-width:860px) { main { grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ShopOps</h1>
+  <p>Ask about a sample store’s orders, stock and disputes. The agent answers by calling tools on an MCP server, and shows every call it made.</p>
+</header>
+<main>
+  <section aria-labelledby="ask">
+    <h2 id="ask">Ask the agent</h2>
+    <div id="log" aria-live="polite"></div>
+    <form id="form">
+      <input id="input" maxlength="500" autocomplete="off" aria-label="Your question" placeholder="Will weather delay order 1042?" required>
+      <button id="send">Ask</button>
+    </form>
+    <div class="examples" id="examples"></div>
+    <p class="meta" id="mode" style="margin-top:12px"></p>
+  </section>
+  <div class="stack">
+    <section aria-labelledby="ord"><h2 id="ord">Orders</h2><p class="meta" id="totals"></p><div class="scroll" id="orders"></div></section>
+    <section aria-labelledby="stk"><h2 id="stk">Stock</h2><div class="scroll" id="stock"></div></section>
+    <section aria-labelledby="dis"><h2 id="dis">Disputes</h2><div class="scroll" id="disputes"></div></section>
+    <section aria-labelledby="tls"><h2 id="tls">Tools found on the MCP server</h2><ul class="tools" id="tools"></ul></section>
+  </div>
+</main>
+<footer>
+  <a href="/docs">REST API docs</a>
+  <span>MCP endpoint: <code id="endpoint"></code></span>
+  <button id="reset" type="button">Reset sample data</button>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+const pkr = n => "PKR " + n.toLocaleString("en-US");
+// Everything is added with textContent, so data can never become markup.
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The request failed. Try again.");
+  return data;
+}
+
+function table(id, heads, rows) {
+  const t = el("table"), hr = t.createTHead().insertRow(), tb = t.createTBody();
+  heads.forEach(([h, c]) => hr.append(el("th", h, c)));
+  rows.forEach(cells => { const tr = tb.insertRow(); cells.forEach((c, i) => { const td = el("td", null, heads[i][1]); td.append(c); tr.append(td); }); });
+  $(id).replaceChildren(t);
+}
+
+async function refresh() {
+  try {
+    const [s, o, p, d] = await Promise.all(["summary", "orders", "products", "disputes"].map(x => api("/api/" + x)));
+    $("totals").textContent = `${s.orders} orders, ${pkr(s.revenue_pkr)} excluding cancelled`;
+    table("orders", [["No."], ["Customer"], ["Product"], ["Status"], ["Total", "num"]], o.map(x => [String(x.id), `${x.customer}, ${x.city}`, `${x.quantity} × ${x.product}`, x.status, pkr(x.total_pkr)]));
+    table("stock", [["SKU"], ["Product"], ["In stock", "num"], ["Reorder at", "num"]], p.map(x => [x.sku, x.name, x.low_stock ? el("span", x.stock + " low", "low") : String(x.stock), String(x.reorder_level)]));
+    table("disputes", [["No."], ["Customer"], ["Reason"], ["Status"]], d.map(x => [String(x.id), x.customer, x.reason, x.status === "refunded" ? `refunded ${pkr(x.refund_pkr)}` : x.status]));
+  } catch (e) { $("totals").textContent = "Could not load the store: " + e.message; }
+}
+
+function say(text, cls) { const m = el("div", null, "msg " + (cls || "")); m.append(el("div", text)); $("log").append(m); $("log").scrollTop = $("log").scrollHeight; return m; }
+
+async function ask(text) {
+  $("send").disabled = true;
+  say(text, "me");
+  const wait = say("Calling tools…");
+  try {
+    const r = await api("/api/chat", { message: text });
+    wait.firstChild.textContent = r.reply;
+    if (r.tool_calls.length) {
+      const d = el("details");
+      d.append(el("summary", "MCP calls: " + r.tool_calls.map(c => c.tool).join(", ")));
+      r.tool_calls.forEach(c => d.append(el("pre", `${c.tool}(${JSON.stringify(c.arguments)})\n\n${JSON.stringify(c.result, null, 2)}`)));
+      wait.append(d);
+    }
+    refresh();
+  } catch (e) { wait.firstChild.textContent = e.message; }
+  $("send").disabled = false;
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+$("form").addEventListener("submit", e => { e.preventDefault(); const t = $("input").value.trim(); if (t && !$("send").disabled) { $("input").value = ""; ask(t); } });
+["Will weather delay order 1042?", "What needs restocking?", "Restock WC-05 with 20", "Show open disputes", "Refund dispute 502", "How much is order 1045 in USD?"].forEach(t => { const b = el("button", t); b.type = "button"; b.onclick = () => { if (!$("send").disabled) ask(t); }; $("examples").append(b); });
+$("reset").onclick = async () => { try { await api("/api/reset", {}); say("The sample data has been reset."); } catch (e) { say(e.message); } refresh(); };
+$("endpoint").textContent = location.origin + "/mcp";
+say("Pick an example below or type a question.");
+refresh();
+api("/api/health").then(h => { $("mode").textContent = h.agent_mode === "llm" ? "A language model chooses the tools." : "Tools are chosen by keyword rules, because no language model key is set."; }).catch(() => {});
+api("/api/tools").then(ts => ts.forEach(t => { const li = el("li"); li.append(el("code", t.name), " " + t.description); $("tools").append(li); })).catch(() => $("tools").append(el("li", "Could not reach the MCP server.")));
+</script>
+</body>
+</html>
